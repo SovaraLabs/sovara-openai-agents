@@ -122,8 +122,8 @@ def _set_turn_output(final_output: Any) -> None:
     if final_output is None or _in_agent_tool.get():
         return
     try:
-        # The model step that produced the answer is recorded by sovara.auto_instrument(),
-        # which does not expose it, so the turn's output has no step yet.
+        # No step: model steps come from sovara.auto_instrument(), and the server attributes
+        # an output without one to the turn's last model step.
         set_turn_output(_trace_io_text(final_output))
     except Exception as exc:
         logger.warning("Failed to set turn output error_type=%s", exc.__class__.__name__)

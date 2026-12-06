@@ -117,8 +117,8 @@ function turnOutputText(output: unknown): string | undefined {
 
 /**
  * Set the bound turn's answer to a finished run's final output; outside a turn, nothing.
- * Model steps are recorded by autoInstrument(), which does not expose them, so the answer has
- * no step yet.
+ * No step is given: model steps come from autoInstrument(), and the server attributes an
+ * output without one to the turn's last model step.
  */
 function answerTurn(result: RunResultLike): void {
   try {

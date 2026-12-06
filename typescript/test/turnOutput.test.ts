@@ -84,6 +84,7 @@ async function inTurn<T>(fn: () => Promise<T>, features: Record<string, unknown>
 beforeAll(() => ensureOpenAIAgentsPatchInstalled());
 
 describe("OpenAI Agents turn output", () => {
+  // step_uuid is null: the server attributes the output to the turn's last model step.
   it("ends the turn with a run's final output", async () => {
     const agent = new Agent({ name: "Weather", model: new ScriptedModel("It is sunny."), tools: [weather] });
 

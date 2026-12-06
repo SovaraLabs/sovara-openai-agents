@@ -38,19 +38,26 @@ def _agent(model, instructions: str, answer: str, tools=()) -> Agent:
     )
 
 
-def _turns(backend, trace_id) -> list[dict]:
+def _turn(backend, trace_id) -> tuple[dict, list[dict]]:
+    """Return the trace's only turn and its steps, after checking the recording completed."""
     recording = backend.recording(trace_id)
     assert [r["status"] for r in recording["recordings"]] == ["completed"]
-    return recording["turns"]
+    [turn] = recording["turns"]
+    return turn, [step for step in recording["steps"] if step["turn_id"] == turn["turn_id"]]
 
 
-def _assert_ended_with(turn: dict, output: str) -> None:
+def _assert_ended_with(backend, trace_id, output: str) -> dict:
+    """Check the turn ended with ``output``, produced by its last model step; return it."""
+    turn, steps = _turn(backend, trace_id)
     assert turn["turn_input"] == QUESTION
     assert turn["turn_output"] == output
-    # Model steps are recorded by sovara.auto_instrument(), which does not expose them, so
-    # the integration sets the turn's output without the step that produced it.
-    assert turn["turn_output_step_uuid"] is None
+    # The integration sends no step: model steps come from sovara.auto_instrument(), and the
+    # server attributes the output to the turn's last model step.
+    model_steps = [step for step in steps if step["step_type"] == "llm_call"]
+    assert model_steps, steps
+    assert turn["turn_output_step_uuid"] == model_steps[-1]["step_uuid"]
     assert turn["ended_at"] is not None
+    return turn
 
 
 def test_run_sets_the_turn_output(backend, model):
@@ -66,10 +73,10 @@ def test_run_sets_the_turn_output(backend, model):
     client.close()
 
     assert result.final_output == ANSWER
-    [turn] = _turns(backend, trace_id)
-    _assert_ended_with(turn, ANSWER)
-    steps = backend.recording(trace_id)["steps"]
-    assert [step["turn_id"] for step in steps] == [turn["turn_id"]] * 3
+    _assert_ended_with(backend, trace_id, ANSWER)
+    _, steps = _turn(backend, trace_id)
+    # Model, tool, model: the answer comes from the second model call.
+    assert [step["step_type"] for step in steps] == ["llm_call", "tool_call", "llm_call"]
     assert len(model.requests) == 2
 
 
@@ -83,8 +90,7 @@ def test_run_sync_sets_the_turn_output(backend, model):
     client.close()
 
     assert result.final_output == ANSWER
-    [turn] = _turns(backend, trace_id)
-    _assert_ended_with(turn, ANSWER)
+    _assert_ended_with(backend, trace_id, ANSWER)
 
 
 def test_streamed_run_sets_the_turn_output(backend, model):
@@ -103,8 +109,7 @@ def test_streamed_run_sets_the_turn_output(backend, model):
     client.close()
 
     assert result.final_output == ANSWER
-    [turn] = _turns(backend, trace_id)
-    _assert_ended_with(turn, ANSWER)
+    _assert_ended_with(backend, trace_id, ANSWER)
 
 
 def test_agent_tool_output_does_not_answer_the_turn(backend, model):
@@ -126,8 +131,7 @@ def test_agent_tool_output_does_not_answer_the_turn(backend, model):
     client.close()
 
     assert result.final_output == ANSWER
-    [turn] = _turns(backend, trace_id)
-    _assert_ended_with(turn, ANSWER)
+    _assert_ended_with(backend, trace_id, ANSWER)
 
 
 def test_structured_output_is_stored_as_json(backend, model):
@@ -151,8 +155,7 @@ def test_structured_output_is_stored_as_json(backend, model):
     client.close()
 
     assert result.final_output == Forecast(city="Zurich", sky="sunny")
-    [turn] = _turns(backend, trace_id)
-    _assert_ended_with(turn, '{"city": "Zurich", "sky": "sunny"}')
+    _assert_ended_with(backend, trace_id, '{"city": "Zurich", "sky": "sunny"}')
 
 
 def test_run_without_a_turn_sets_no_turn_output(backend, model):
@@ -164,4 +167,5 @@ def test_run_without_a_turn_sets_no_turn_output(backend, model):
     client.close()
 
     assert result.final_output == ANSWER
-    assert all(turn["turn_output"] is None for turn in _turns(backend, trace_id))
+    recording = backend.recording(trace_id)
+    assert all(turn["turn_output"] is None for turn in recording["turns"])
