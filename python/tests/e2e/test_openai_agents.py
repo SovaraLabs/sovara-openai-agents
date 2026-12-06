@@ -1,0 +1,167 @@
+"""OpenAI Agents runs against a real Sovara exec server, with a scripted model."""
+
+import asyncio
+
+import pytest
+from agents import Agent, OpenAIChatCompletionsModel, Runner, function_tool, set_tracing_disabled
+from openai import AsyncOpenAI
+
+import sovara
+import sovara_openai_agents
+
+QUESTION = "What is the weather in Zurich?"
+ANSWER = "It is sunny in Zurich."
+
+
+@pytest.fixture(scope="module", autouse=True)
+def instrumented():
+    # The agents SDK would export its own traces to OpenAI.
+    set_tracing_disabled(True)
+    sovara.auto_instrument()
+    sovara_openai_agents.instrument()
+
+
+@function_tool
+def get_weather(city: str) -> str:
+    """Return the weather for a city."""
+    return f"sunny in {city}"
+
+
+def _agent(model, instructions: str, answer: str, tools=()) -> Agent:
+    model.answers[instructions] = answer
+    client = AsyncOpenAI(base_url=model.url, api_key="test", max_retries=0)
+    return Agent(
+        name=instructions.split(".")[0],
+        instructions=instructions,
+        model=OpenAIChatCompletionsModel(model="scripted", openai_client=client),
+        tools=list(tools),
+    )
+
+
+def _turns(backend, trace_id) -> list[dict]:
+    recording = backend.recording(trace_id)
+    assert [r["status"] for r in recording["recordings"]] == ["completed"]
+    return recording["turns"]
+
+
+def _assert_ended_with(turn: dict, output: str) -> None:
+    assert turn["turn_input"] == QUESTION
+    assert turn["turn_output"] == output
+    # Model steps are recorded by sovara.auto_instrument(), which does not expose them, so
+    # the integration sets the turn's output without the step that produced it.
+    assert turn["turn_output_step_uuid"] is None
+    assert turn["ended_at"] is not None
+
+
+def test_run_sets_the_turn_output(backend, model):
+    agent = _agent(model, "Weather agent. Answer briefly.", ANSWER, [get_weather])
+    client = backend.client()
+
+    async def main():
+        async with client.turn(turn_input=QUESTION):
+            return await Runner.run(agent, QUESTION)
+
+    with client.trace("run", capture_logs=False) as trace_id:
+        result = asyncio.run(main())
+    client.close()
+
+    assert result.final_output == ANSWER
+    [turn] = _turns(backend, trace_id)
+    _assert_ended_with(turn, ANSWER)
+    steps = backend.recording(trace_id)["steps"]
+    assert [step["turn_id"] for step in steps] == [turn["turn_id"]] * 3
+    assert len(model.requests) == 2
+
+
+def test_run_sync_sets_the_turn_output(backend, model):
+    agent = _agent(model, "Weather agent. Answer in one line.", ANSWER)
+    client = backend.client()
+
+    with client.trace("run_sync", capture_logs=False) as trace_id:
+        with client.turn(turn_input=QUESTION):
+            result = Runner.run_sync(agent, QUESTION)
+    client.close()
+
+    assert result.final_output == ANSWER
+    [turn] = _turns(backend, trace_id)
+    _assert_ended_with(turn, ANSWER)
+
+
+def test_streamed_run_sets_the_turn_output(backend, model):
+    agent = _agent(model, "Streaming agent. Answer briefly.", ANSWER)
+    client = backend.client()
+
+    async def main():
+        async with client.turn(turn_input=QUESTION):
+            result = Runner.run_streamed(agent, QUESTION)
+            async for _ in result.stream_events():
+                pass
+            return result
+
+    with client.trace("streamed", capture_logs=False) as trace_id:
+        result = asyncio.run(main())
+    client.close()
+
+    assert result.final_output == ANSWER
+    [turn] = _turns(backend, trace_id)
+    _assert_ended_with(turn, ANSWER)
+
+
+def test_agent_tool_output_does_not_answer_the_turn(backend, model):
+    researcher = _agent(model, "Researcher. Research the weather.", "Research: sunny.")
+    agent = _agent(
+        model,
+        "Lead agent. Delegate research.",
+        ANSWER,
+        [researcher.as_tool(tool_name="research", tool_description="Research a topic.")],
+    )
+    client = backend.client()
+
+    async def main():
+        async with client.turn(turn_input=QUESTION):
+            return await Runner.run(agent, QUESTION)
+
+    with client.trace("agent tool", capture_logs=False) as trace_id:
+        result = asyncio.run(main())
+    client.close()
+
+    assert result.final_output == ANSWER
+    [turn] = _turns(backend, trace_id)
+    _assert_ended_with(turn, ANSWER)
+
+
+def test_structured_output_is_stored_as_json(backend, model):
+    from pydantic import BaseModel
+
+    class Forecast(BaseModel):
+        city: str
+        sky: str
+
+    instructions = "Forecast agent. Answer as JSON."
+    agent = _agent(model, instructions, '{"city":"Zurich","sky":"sunny"}')
+    agent.output_type = Forecast
+    client = backend.client()
+
+    async def main():
+        async with client.turn(turn_input=QUESTION):
+            return await Runner.run(agent, QUESTION)
+
+    with client.trace("structured", capture_logs=False) as trace_id:
+        result = asyncio.run(main())
+    client.close()
+
+    assert result.final_output == Forecast(city="Zurich", sky="sunny")
+    [turn] = _turns(backend, trace_id)
+    _assert_ended_with(turn, '{"city": "Zurich", "sky": "sunny"}')
+
+
+def test_run_without_a_turn_sets_no_turn_output(backend, model):
+    agent = _agent(model, "Plain agent. Answer briefly.", ANSWER)
+    client = backend.client()
+
+    with client.trace("no turn", capture_logs=False) as trace_id:
+        result = Runner.run_sync(agent, QUESTION)
+    client.close()
+
+    assert result.final_output == ANSWER
+    assert all(turn["turn_output"] is None for turn in _turns(backend, trace_id))
