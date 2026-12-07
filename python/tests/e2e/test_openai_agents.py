@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 from agents import Agent, OpenAIChatCompletionsModel, Runner, function_tool, set_tracing_disabled
-from openai import AsyncOpenAI
+from openai import APIConnectionError, AsyncOpenAI
 
 import sovara
 import sovara_openai_agents
@@ -132,6 +132,35 @@ def test_agent_tool_output_does_not_answer_the_turn(backend, model):
 
     assert result.final_output == ANSWER
     _assert_ended_with(backend, trace_id, ANSWER)
+
+
+def test_nested_run_never_answers_the_turn(backend, model):
+    researcher = _agent(model, "Researcher. Find the weather.", "Research: sunny.")
+
+    @function_tool
+    async def research(input: str) -> str:
+        """Research a topic with another agent."""
+        return (await Runner.run(researcher, input)).final_output
+
+    instructions = "Failing lead agent. Delegate research."
+    agent = _agent(model, instructions, ANSWER, [research])
+    # The lead calls the tool, then fails: the scripted model has no answer for it.
+    del model.answers[instructions]
+    client = backend.client()
+
+    async def main():
+        async with client.turn(turn_input=QUESTION):
+            await Runner.run(agent, QUESTION)
+
+    with pytest.raises(APIConnectionError):
+        with client.trace("failing lead", capture_logs=False) as trace_id:
+            asyncio.run(main())
+    client.close()
+
+    # The researcher's answer is the tool's result, not the turn's answer.
+    [turn] = backend.recording(trace_id)["turns"]
+    assert turn["turn_output"] is None
+    assert len(model.requests) == 3
 
 
 def test_structured_output_is_stored_as_json(backend, model):

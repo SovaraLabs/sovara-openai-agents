@@ -17,9 +17,9 @@ logger = logging.getLogger("sovara_openai_agents")
 
 _STEP_ATTR = "_sovara_openai_agents_step"
 
-# True while an agent tool runs: its nested run answers the tool call, not the turn.
-_in_agent_tool: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "sovara_openai_agents_in_agent_tool", default=False
+# True while a run executes: a run nested in it (an agent tool) answers a tool call, not the turn.
+_in_run: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "sovara_openai_agents_in_run", default=False
 )
 
 
@@ -47,13 +47,13 @@ def _trace_io_text(value: Any) -> str:
         return value
     # Structured outputs (output_type) are Pydantic models or dataclasses, which
     # json_value() stores only as a type placeholder.
-    if hasattr(value, "model_dump") and callable(value.model_dump):
-        try:
+    try:
+        if callable(getattr(value, "model_dump", None)):
             value = value.model_dump(mode="json")
-        except Exception:
-            pass
-    elif dataclasses.is_dataclass(value) and not isinstance(value, type):
-        value = dataclasses.asdict(value)
+        elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+            value = dataclasses.asdict(value)
+    except Exception:
+        pass
     return json.dumps(json_value(value), ensure_ascii=False, sort_keys=True)
 
 
@@ -116,10 +116,10 @@ async def _log_trace_io(kind: Literal["input", "output"], text: str) -> None:
 def _set_turn_output(final_output: Any) -> None:
     """Set the bound turn's answer to a finished run's final output; outside a turn, nothing.
 
-    Runs nested in an agent tool are skipped: their output is the tool's result, logged as
-    the child trace's output.
+    Runs nested in another run (an agent tool) are skipped: their output is the tool's result,
+    logged as the child trace's output.
     """
-    if final_output is None or _in_agent_tool.get():
+    if final_output is None or _in_run.get():
         return
     try:
         # No step: model steps come from sovara.auto_instrument(), and the server attributes
@@ -141,7 +141,11 @@ def _patch_runner() -> None:
 
     @wraps(original_run)
     async def patched_run(self, *args, **kwargs):
-        result = await original_run(self, *args, **kwargs)
+        token = _in_run.set(True)
+        try:
+            result = await original_run(self, *args, **kwargs)
+        finally:
+            _in_run.reset(token)
         _set_turn_output(getattr(result, "final_output", None))
         return result
 
@@ -151,7 +155,11 @@ def _patch_runner() -> None:
 
     @wraps(original_start_streaming)
     async def patched_start_streaming(*args, **kwargs):
-        await original_start_streaming(*args, **kwargs)
+        token = _in_run.set(True)
+        try:
+            await original_start_streaming(*args, **kwargs)
+        finally:
+            _in_run.reset(token)
         streamed_result = kwargs.get("streamed_result")
         if streamed_result is not None and streamed_result.is_complete:
             _set_turn_output(streamed_result.final_output)
@@ -201,15 +209,11 @@ def openai_agents_patch() -> None:
         async with subtrace(_agent_tool_name(function_tool)) as child_trace_id:
             if child_trace_id:
                 await _log_trace_io("input", _agent_tool_input(arguments))
-            token = _in_agent_tool.set(True)
-            try:
-                result = await original_invoke_function_tool(
-                    function_tool=function_tool,
-                    context=context,
-                    arguments=arguments,
-                )
-            finally:
-                _in_agent_tool.reset(token)
+            result = await original_invoke_function_tool(
+                function_tool=function_tool,
+                context=context,
+                arguments=arguments,
+            )
             output = result.output if invoker_returns_metadata else result
             if child_trace_id and output is not None:
                 await _log_trace_io("output", _trace_io_text(output))
