@@ -2,7 +2,8 @@ import asyncio
 import json
 import sys
 import types
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 from sovara import _recording
@@ -266,3 +267,75 @@ def test_openai_agents_patch_records_agent_tool_as_subtrace(monkeypatch):
     }
     assert results[0].output == "researched Zurich"
     assert steps == []
+
+
+@contextmanager
+def _turn_context():
+    """Bind a recording with a turn, as SovaraClient.turn() does, without a server."""
+    with recording_context() as recording:
+        turn = replace(
+            recording,
+            turn_id="turn-1",
+            turn_end=context_manager.TurnEnd(scoped=True),
+        )
+        with context_manager.bind_recording_context(turn):
+            yield turn.turn_end
+
+
+def test_finished_run_sets_the_turn_output():
+    with _turn_context() as turn_end:
+        openai_agents_patch_module._set_turn_output("It is sunny.")
+
+    assert (turn_end.turn_output, turn_end.step_uuid) == ("It is sunny.", None)
+
+
+def test_structured_run_output_becomes_json():
+    @dataclass
+    class Forecast:
+        city: str
+        sky: str
+
+    with _turn_context() as turn_end:
+        openai_agents_patch_module._set_turn_output(Forecast("Zurich", "sunny"))
+
+    assert json.loads(turn_end.turn_output) == {"city": "Zurich", "sky": "sunny"}
+
+
+def test_run_nested_in_another_run_does_not_answer_the_turn():
+    with _turn_context() as turn_end:
+        token = openai_agents_patch_module._in_run.set(True)
+        try:
+            openai_agents_patch_module._set_turn_output("Research: sunny.")
+        finally:
+            openai_agents_patch_module._in_run.reset(token)
+
+    assert turn_end.turn_output is None
+
+
+def test_failing_to_set_the_turn_output_does_not_fail_the_run(monkeypatch):
+    def broken(turn_output, *, step=None):
+        raise RuntimeError("sovara down")
+
+    monkeypatch.setattr(openai_agents_patch_module, "set_turn_output", broken)
+    with _turn_context():
+        openai_agents_patch_module._set_turn_output("It is sunny.")
+
+
+def test_run_without_a_turn_sets_nothing():
+    with recording_context():
+        openai_agents_patch_module._set_turn_output("It is sunny.")
+
+
+def test_structured_output_that_cannot_be_converted_is_still_text():
+    class Uncopyable:
+        def __deepcopy__(self, memo):
+            raise TypeError("cannot copy")
+
+    @dataclass
+    class Report:
+        handle: object
+
+    # dataclasses.asdict() deep-copies fields; a failure must not fail the agent tool.
+    text = openai_agents_patch_module._trace_io_text(Report(Uncopyable()))
+
+    assert isinstance(text, str)

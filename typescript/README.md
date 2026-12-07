@@ -23,9 +23,11 @@ Initialize both integrations once, before creating agents, and run your agent
 inside a [Sovara trace](https://docs.sovara-labs.com/sdks/typescript/quickstart).
 This package records tool calls; the Sovara SDK records supported model calls
 and applies lessons when [knowledge injection](https://docs.sovara-labs.com/sovaradb/auto-injection)
-is enabled. Calls outside a trace are not recorded.
+is enabled. Calls outside a trace are not recorded. When you run the agent inside a
+[turn](https://docs.sovara-labs.com/sdks/typescript/quickstart), the run's final output
+becomes the turn's output; structured outputs are stored as JSON.
 
-Requires Node.js 24.22.1+ and `@openai/agents`. See the
+Requires Node.js 24.22.1+, `@sovara/sdk` 0.13+ and `@openai/agents`. See the
 [integration guide](https://docs.sovara-labs.com/integrations/openai-agents).
 
 ## License

@@ -10,7 +10,8 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
-    "sovara>=0.10,<0.13",
+    # Turn outputs (set_turn_output) ship in 0.13.
+    "sovara>=0.13,<0.14",
     # Function-tool capture needs 0.13+. Tested with 0.13.6; see the dev group.
     "openai-agents>=0.13.6,<0.14",
 ]
@@ -56,3 +57,6 @@ known-first-party = ["sovara", "sovara_common", "sovara_openai_agents", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# End-to-end tests need a sovara checkout and its dev Postgres; run them with `-m e2e`.
+addopts = "-m 'not e2e'"
+markers = ["e2e: runs against a real Sovara exec server (see tests/e2e/support.py)"]

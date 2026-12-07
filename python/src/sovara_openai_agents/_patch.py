@@ -1,19 +1,26 @@
-"""Record OpenAI Agents function tools and nested agent-tool traces."""
+"""Record OpenAI Agents function tools, nested agent-tool traces and each turn's output."""
 
 from __future__ import annotations
 
+import contextvars
+import dataclasses
 import json
 import logging
 from functools import wraps
 from typing import Any, Literal
 
-from sovara import Step, ToolCall
+from sovara import Step, ToolCall, set_turn_output
 from sovara import integration as instrumentation
 from sovara.integration import json_value, subtrace
 
 logger = logging.getLogger("sovara_openai_agents")
 
 _STEP_ATTR = "_sovara_openai_agents_step"
+
+# True while a run executes: a run nested in it (an agent tool) answers a tool call, not the turn.
+_in_run: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "sovara_openai_agents_in_run", default=False
+)
 
 
 def _is_agent_tool(func_tool: Any) -> bool:
@@ -35,8 +42,18 @@ def _agent_tool_input(arguments: str) -> str:
 
 
 def _trace_io_text(value: Any) -> str:
+    """Return a run's output as text: strings unchanged, structured outputs as JSON."""
     if isinstance(value, str):
         return value
+    # Structured outputs (output_type) are Pydantic models or dataclasses, which
+    # json_value() stores only as a type placeholder.
+    try:
+        if callable(getattr(value, "model_dump", None)):
+            value = value.model_dump(mode="json")
+        elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+            value = dataclasses.asdict(value)
+    except Exception:
+        pass
     return json.dumps(json_value(value), ensure_ascii=False, sort_keys=True)
 
 
@@ -96,13 +113,69 @@ async def _log_trace_io(kind: Literal["input", "output"], text: str) -> None:
     await instrumentation.alog_trace_io(kind, text)
 
 
+def _set_turn_output(final_output: Any) -> None:
+    """Set the bound turn's answer to a finished run's final output; outside a turn, nothing.
+
+    Runs nested in another run (an agent tool) are skipped: their output is the tool's result,
+    logged as the child trace's output.
+    """
+    if final_output is None or _in_run.get():
+        return
+    try:
+        # No step: model steps come from sovara.auto_instrument(), and the server attributes
+        # an output without one to the turn's last model step.
+        set_turn_output(_trace_io_text(final_output))
+    except Exception as exc:
+        logger.warning("Failed to set turn output error_type=%s", exc.__class__.__name__)
+
+
+def _patch_runner() -> None:
+    """Set the turn output when a run finishes: run() and run_sync(), and streamed runs."""
+    try:
+        from agents import run as agents_run
+    except ImportError:
+        return
+
+    runner_cls = agents_run.AgentRunner
+    original_run = runner_cls.run
+
+    @wraps(original_run)
+    async def patched_run(self, *args, **kwargs):
+        token = _in_run.set(True)
+        try:
+            result = await original_run(self, *args, **kwargs)
+        finally:
+            _in_run.reset(token)
+        _set_turn_output(getattr(result, "final_output", None))
+        return result
+
+    # run_streamed() runs this loop in a task that copies the caller's context, and
+    # stream_events() waits for it, so the answer is set before the caller's turn ends.
+    original_start_streaming = agents_run.start_streaming
+
+    @wraps(original_start_streaming)
+    async def patched_start_streaming(*args, **kwargs):
+        token = _in_run.set(True)
+        try:
+            await original_start_streaming(*args, **kwargs)
+        finally:
+            _in_run.reset(token)
+        streamed_result = kwargs.get("streamed_result")
+        if streamed_result is not None and streamed_result.is_complete:
+            _set_turn_output(streamed_result.final_output)
+
+    runner_cls.run = patched_run
+    agents_run.start_streaming = patched_start_streaming
+
+
 def openai_agents_patch() -> None:
     """Install OpenAI Agents function-tool and agent-tool instrumentation once.
 
     Missing agents support is a no-op. Wrap the batch executor and supported invoker
     variant; capture is gated by the recording and tracing flag. Agent tools use child
-    traces; ordinary function tools are recorded as tool steps. Tool arguments and
-    results pass through unchanged.
+    traces with the run's input and output as trace input and output; ordinary function
+    tools are recorded as tool steps. A finished run inside a turn sets the turn's output.
+    Tool arguments, results and run results pass through unchanged.
     """
     try:
         from agents.run_internal import tool_execution
@@ -227,5 +300,6 @@ def openai_agents_patch() -> None:
     batch_executor_cls._execute_single_tool_body = patched_execute_single_tool_body
     batch_executor_cls._invoke_tool_and_run_post_invoke = patched_invoke_tool_and_run_post_invoke
     setattr(tool_execution, invoker_name, patched_invoke_function_tool)
+    _patch_runner()
     batch_executor_cls.__sovara_openai_agents_patched__ = True
     logger.info("openai-agents patches applied")

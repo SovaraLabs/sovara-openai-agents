@@ -28,7 +28,7 @@
     "check": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
-    "@sovara/sdk": ">=0.10.0 <0.13.0"
+    "@sovara/sdk": ">=0.13.0 <0.14.0"
   },
   "peerDependencies": {
     "@openai/agents": "*"
