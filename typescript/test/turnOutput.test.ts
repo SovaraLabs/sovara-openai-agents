@@ -107,6 +107,17 @@ describe("OpenAI Agents turn output", () => {
     expect(ends).toEqual([{ turn_output: "It is sunny.", step_uuid: null }]);
   });
 
+  it("answers the turn when the caller only consumes the stream", async () => {
+    const agent = new Agent({ name: "Weather", model: new ScriptedModel("It is sunny.") });
+
+    const { ends } = await inTurn(async () => {
+      const result = await new Runner().run(agent, QUESTION, { stream: true });
+      for await (const _ of result) void _;
+    });
+
+    expect(ends).toEqual([{ turn_output: "It is sunny.", step_uuid: null }]);
+  });
+
   it("stores a structured final output as JSON", async () => {
     const agent = new Agent({
       name: "Forecast",
