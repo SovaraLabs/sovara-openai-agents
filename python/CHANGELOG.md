@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Supports `sovara` 0.14.
+
 ## 0.2.0
 
 - A run that finishes inside a turn sets the turn's output to its final output, so judges

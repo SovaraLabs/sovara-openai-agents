@@ -1609,7 +1609,7 @@ wheels = [
 
 [[package]]
 name = "sovara"
-version = "0.13.0"
+version = "0.14.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "filelock", version = "4.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -1620,12 +1620,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/39/04/fcfdd919520d7ca6f1323877b4be2abd621beda266a1756dc0187de5514d/sovara-0.13.0-py3-none-any.whl", hash = "sha256:78f8f7f5ea781ab8679493dc12abe0e12d3fb3efe4b0e2e9ef779b27db5ce75b", size = 143919, upload-time = "2026-12-07T10:48:43.023Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/64/05c1099cefce6f456d8ca79f5928ac76b357ddcd44a07a0745ba4a4b0972/sovara-0.14.1-py3-none-any.whl", hash = "sha256:b0dca586986349b19267ff7332dfdf80d05f990aa446a6133812d8ae2ea4b4ae", size = 149541, upload-time = "2026-12-17T14:01:34.276Z" },
 ]
 
 [[package]]
 name = "sovara-openai-agents"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "openai-agents" },
@@ -1643,7 +1643,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "openai-agents", specifier = ">=0.13.6,<0.14" },
-    { name = "sovara", specifier = ">=0.13,<0.14" },
+    { name = "sovara", specifier = ">=0.13,<0.15" },
 ]
 
 [package.metadata.requires-dev]
