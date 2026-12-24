@@ -3,6 +3,7 @@
 ## 0.2.1
 
 - Supports `sovara` 0.14.
+- Requires `openai` below 2.45, because `openai-agents` 0.13 fails on every run with newer versions.
 
 ## 0.2.0
 
