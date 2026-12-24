@@ -14,6 +14,8 @@ dependencies = [
     "sovara>=0.13,<0.15",
     # Function-tool capture needs 0.13+. Tested with 0.13.6; see the dev group.
     "openai-agents>=0.13.6,<0.14",
+    # openai 2.45 made a usage field required that openai-agents 0.13 doesn't set, so runs crash.
+    "openai>=2.26,<2.45",
 ]
 
 [project.urls]
