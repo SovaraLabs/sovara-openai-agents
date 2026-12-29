@@ -1045,17 +1045,19 @@ requires-dist = [
 
 [[package]]
 name = "sovara-openai-agents"
-version = "0.2.0"
+version = "0.2.2"
 source = { editable = "../../python" }
 dependencies = [
+    { name = "openai" },
     { name = "openai-agents" },
     { name = "sovara" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "openai", specifier = ">=2.26,<2.45" },
     { name = "openai-agents", specifier = ">=0.13.6,<0.14" },
-    { name = "sovara", specifier = ">=0.13,<0.14" },
+    { name = "sovara", specifier = ">=0.13,<0.16" },
 ]
 
 [package.metadata.requires-dev]
