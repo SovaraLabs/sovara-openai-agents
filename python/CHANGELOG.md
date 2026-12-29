@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Supports `sovara` 0.15.
+
 ## 0.2.1
 
 - Supports `sovara` 0.14.
