@@ -1,6 +1,6 @@
 {
   "name": "@sovara/openai-agents",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Connect OpenAI Agents to Sovara to review agent runs and apply your team's domain knowledge.",
   "type": "module",
   "license": "MIT",
@@ -28,7 +28,7 @@
     "check": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
-    "@sovara/sdk": ">=0.13.0 <0.14.0"
+    "@sovara/sdk": ">=0.13.0 <0.15.0"
   },
   "peerDependencies": {
     "@openai/agents": "*"
